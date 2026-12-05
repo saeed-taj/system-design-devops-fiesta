@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: report-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 500Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hourly-order-fetcher
+spec:
+  schedule: "0 * * * *"  # Runs at minute 0 of every hour
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: order-fetcher
+            image: python:3.10-slim
+            # Install psycopg2-binary dynamically and run the script
+            command: ["/bin/sh", "-c"]
+            args:
+              - pip install --no-cache-dir psycopg2-binary && python3 /app/script/fetch_orders.py
+            env:
+            - name: DB_HOST
+              value: "postgres-service"  # Points directly to the separate Database Service/Pod
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "orders_db"
+            - name: DB_USER
+              value: "app_user"
+            - name: DB_PASSWORD
+              value: "secure_password"
+            volumeMounts:
+            - name: script-volume
+              mountPath: /app/script
+            - name: report-storage
+              mountPath: /app/reports
+          restartPolicy: OnFailure
+          volumes:
+          - name: script-volume
+            configMap:
+              name: order-script-config
+          - name: report-storage
+            persistentVolumeClaim:
+              claimName: report-pvc
