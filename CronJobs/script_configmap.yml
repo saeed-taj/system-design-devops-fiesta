@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: order-script-config
+data:
+  fetch_orders.py: |
+    import os
+    import sys
+    import logging
+    from datetime import datetime, timedelta
+    import psycopg2
+    from psycopg2 import OperationalError
+
+    LOG_FILE = "/app/reports/cron_execution.log"
+    REPORT_FILE = "/app/reports/hourly_order_report.txt"
+
+    logging.basicConfig(
+        filename=LOG_FILE,
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s"
+    )
+
+    def fetch_hourly_orders():
+        db_host = os.getenv("DB_HOST", "postgres-service")
+        db_port = os.getenv("DB_PORT", "5432")
+        db_name = os.getenv("DB_NAME", "orders_db")
+        db_user = os.getenv("DB_USER", "app_user")
+        db_password = os.getenv("DB_PASSWORD", "secure_password")
+
+        execution_time = datetime.now()
+        logging.info(f"Cron Job execution started at: {execution_time}")
+
+        conn = None
+        try:
+            conn = psycopg2.connect(
+                host=db_host,
+                port=db_port,
+                dbname=db_name,
+                user=db_user,
+                password=db_password,
+                connect_timeout=10
+            )
+            cursor = conn.cursor()
+
+            one_hour_ago = execution_time - timedelta(hours=1)
+            query = """
+                SELECT order_id, customer_id, total_amount, created_at 
+                FROM orders 
+                WHERE created_at >= %s AND created_at < %s;
+            """
+            cursor.execute(query, (one_hour_ago, execution_time))
+            records = cursor.fetchall()
+
+            with open(REPORT_FILE, "a") as f:
+                f.write(f"\n--- ORDER REPORT FOR EXECUTION AT {execution_time} ---\n")
+                if records:
+                    for record in records:
+                        f.write(f"Order ID: {record[0]} | Customer: {record[1]} | Amount: ${record[2]} | Time: {record[3]}\n")
+                else:
+                    f.write("No new records found for this hour.\n")
+
+            logging.info(f"Successfully fetched and logged {len(records)} order(s).")
+            cursor.close()
+
+        except OperationalError as e:
+            logging.error(f"DATABASE CONNECTION FAILURE: Could not connect to remote DB Pod at {db_host}:{db_port}. Error: {e}")
+            sys.exit(1)
+        except Exception as e:
+            logging.error(f"UNEXPECTED ERROR: {e}")
+            sys.exit(1)
+        finally:
+            if conn:
+                conn.close()
+
+    if __name__ == "__main__":
+        fetch_hourly_orders()
